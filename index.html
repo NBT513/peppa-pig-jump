@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Peppa Pig Jump!</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: linear-gradient(135deg, #FFB7D5 0%, #FF8FAB 100%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      font-family: 'Comic Sans MS', 'Chalkboard SE', cursive;
+      user-select: none;
+    }
+    h1 {
+      color: white;
+      font-size: 2.4rem;
+      margin-bottom: 14px;
+      text-shadow: 3px 3px 0 #C0143C;
+    }
+    canvas {
+      border-radius: 18px;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.28);
+      cursor: pointer;
+      display: block;
+    }
+    p {
+      color: rgba(255,255,255,0.92);
+      margin-top: 12px;
+      font-size: 0.95rem;
+    }
+  </style>
+</head>
+<body>
+  <h1>Peppa Pig Jump!</h1>
+  <canvas id="c" width="800" height="310"></canvas>
+  <p>SPACE / Up Arrow / Tap to jump &nbsp;·&nbsp; Double jump allowed!</p>
+
+  <script>
+    // Polyfill roundRect for older Safari
+    if (!CanvasRenderingContext2D.prototype.roundRect) {
+      CanvasRenderingContext2D.prototype.roundRect = function(x, y, w, h, r) {
+        if (typeof r !== 'number') r = Array.isArray(r) ? r[0] : 0;
+        r = Math.min(r, Math.abs(w) / 2, Math.abs(h) / 2);
+        this.moveTo(x + r, y);
+        this.lineTo(x + w - r, y);   this.arcTo(x + w, y,     x + w, y + r,     r);
+        this.lineTo(x + w, y + h - r); this.arcTo(x + w, y + h, x + w - r, y + h, r);
+        this.lineTo(x + r, y + h);   this.arcTo(x,     y + h, x,     y + h - r, r);
+        this.lineTo(x, y + r);       this.arcTo(x,     y,     x + r, y,         r);
+        this.closePath();
+        return this;
+      };
+    }
+
+    const canvas = document.getElementById('c');
+    const ctx    = canvas.getContext('2d');
+    const W = 800, H = 310, GY = 255; // GY = ground y (feet level)
+
+    let state   = 'idle'; // idle | running | gameover
+    let frame   = 0, score = 0, hiScore = 0, speed = 4;
+    let obstacles = [], clouds = [], particles = [];
+    let nextObs = 130;
+
+    // ── Peppa ─────────────────────────────────────────────────────────
+    const P = {
+      x: 100, y: GY, vy: 0, jumps: 0,
+
+      jump() {
+        if (this.jumps < 2) {
+          this.vy = -15;
+          this.jumps++;
+          spawnDust(this.x + 18, GY, 6);
+        }
+      },
+
+      update() {
+        const wasAir = this.y < GY;
+        this.vy += 0.72;
+        this.y  += this.vy;
+        if (this.y >= GY) {
+          if (wasAir) spawnDust(this.x + 18, GY, 8);
+          this.y = GY; this.vy = 0; this.jumps = 0;
+        }
+      },
+
+      box() {
+        return { x: this.x + 10, y: this.y - 80, w: 40, h: 78 };
+      },
+
+      draw() {
+        const x = this.x, y = this.y;
+        const sw = (y >= GY) ? Math.sin(frame * 0.28) * 10 : 7;
+
+        ctx.save();
+
+        // Tail
+        ctx.strokeStyle = '#FF9EB5'; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(x + 2, y - 38);
+        ctx.bezierCurveTo(x - 16, y - 38, x - 18, y - 56, x - 7, y - 59);
+        ctx.stroke();
+
+        // Back leg
+        ctx.fillStyle = '#FFAABB';
+        ctx.beginPath(); ctx.roundRect(x + 2,  y - 18 - sw, 12, 20, 5); ctx.fill();
+        // Front leg
+        ctx.beginPath(); ctx.roundRect(x + 18, y - 18 + sw, 12, 20, 5); ctx.fill();
+
+        // Dress
+        ctx.fillStyle = '#E8304A';
+        ctx.beginPath(); ctx.roundRect(x, y - 50, 36, 34, 10); ctx.fill();
+        ctx.fillStyle = '#FF5575';
+        ctx.beginPath(); ctx.ellipse(x + 18, y - 49, 13, 5, 0, 0, Math.PI * 2); ctx.fill();
+
+        // Neck
+        ctx.fillStyle = '#FFB7C5';
+        ctx.beginPath(); ctx.roundRect(x + 19, y - 61, 11, 14, 4); ctx.fill();
+
+        // Head
+        ctx.fillStyle = '#FFB7C5';
+        ctx.beginPath(); ctx.ellipse(x + 38, y - 71, 23, 20, -0.05, 0, Math.PI * 2); ctx.fill();
+
+        // Ear – back
+        ctx.fillStyle = '#FFB7C5';
+        ctx.beginPath(); ctx.ellipse(x + 21, y - 86, 9, 12, -0.25, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#FFAABB';
+        ctx.beginPath(); ctx.ellipse(x + 21, y - 86, 5, 7.5, -0.25, 0, Math.PI * 2); ctx.fill();
+
+        // Ear – front
+        ctx.fillStyle = '#FFB7C5';
+        ctx.beginPath(); ctx.ellipse(x + 34, y - 88, 9, 12, 0.2, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#FFAABB';
+        ctx.beginPath(); ctx.ellipse(x + 34, y - 88, 5, 7.5, 0.2, 0, Math.PI * 2); ctx.fill();
+
+        // Snout
+        ctx.fillStyle = '#FFAABB';
+        ctx.beginPath(); ctx.ellipse(x + 55, y - 67, 13, 10, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#C04060';
+        ctx.beginPath(); ctx.ellipse(x + 50, y - 68, 3, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(x + 58, y - 68, 3, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+
+        // Eye
+        ctx.fillStyle = '#111';
+        ctx.beginPath(); ctx.ellipse(x + 47, y - 76, 4, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'white';
+        ctx.beginPath(); ctx.ellipse(x + 48.5, y - 77.5, 1.5, 1.5, 0, 0, Math.PI * 2); ctx.fill();
+
+        // Smile
+        ctx.strokeStyle = '#C04060'; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x + 53, y - 62, 5, 0.15, Math.PI - 0.15); ctx.stroke();
+
+        ctx.restore();
+      }
+    };
+
+    // ── Obstacles ─────────────────────────────────────────────────────
+    function spawnObs() {
+      const r    = Math.random();
+      const type = r < 0.50 ? 'fence' : r < 0.78 ? 'twin' : 'puddle';
+      obstacles.push({
+        type,
+        x: W + 12,
+        w: type === 'twin' ? 40 : type === 'puddle' ? 74 : 14,
+        h: type === 'puddle' ? 20 : 62
+      });
+    }
+
+    function drawPost(x, h) {
+      ctx.fillStyle = '#A0522D';
+      ctx.beginPath(); ctx.roundRect(x, GY - h, 13, h, [4, 4, 0, 0]); ctx.fill();
+      ctx.fillStyle = '#D2691E';
+      ctx.beginPath();
+      ctx.moveTo(x, GY - h); ctx.lineTo(x + 6.5, GY - h - 11); ctx.lineTo(x + 13, GY - h);
+      ctx.fill();
+    }
+
+    function drawObs(o) {
+      if (o.type === 'puddle') {
+        ctx.fillStyle = '#5C3317';
+        ctx.beginPath();
+        ctx.ellipse(o.x + o.w / 2, GY - 7, o.w / 2, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.13)';
+        ctx.beginPath();
+        ctx.ellipse(o.x + o.w / 2 - 10, GY - 10, 16, 5, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#3A1800';
+        ctx.font = 'bold 10px Comic Sans MS';
+        ctx.textAlign = 'center';
+        ctx.fillText('MUD!', o.x + o.w / 2, GY - 1);
+      } else if (o.type === 'fence') {
+        drawPost(o.x, o.h);
+      } else {
+        // twin fence with rails
+        ctx.fillStyle = '#8B4513';
+        ctx.fillRect(o.x, GY - o.h + 9,                   o.w, 7);
+        ctx.fillRect(o.x, GY - Math.round(o.h * 0.46),    o.w, 7);
+        drawPost(o.x,          o.h);
+        drawPost(o.x + o.w - 13, o.h);
+      }
+    }
+
+    function obsBox(o) {
+      if (o.type === 'puddle') return { x: o.x + 5, y: GY - o.h, w: o.w - 10, h: o.h };
+      return { x: o.x, y: GY - o.h, w: o.w, h: o.h };
+    }
+
+    function hits(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x &&
+             a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    // ── Particles ─────────────────────────────────────────────────────
+    function spawnDust(x, y, n) {
+      for (let i = 0; i < n; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 3.5,
+          vy: -Math.random() * 3,
+          r: 3 + Math.random() * 3,
+          a: 0.7, color: '#D4B896'
+        });
+      }
+    }
+
+    function spawnSplat(x, y, n, color) {
+      for (let i = 0; i < n; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 8,
+          vy: -Math.random() * 9 - 1,
+          r: 3 + Math.random() * 5,
+          a: 1, color
+        });
+      }
+    }
+
+    // ── Clouds ────────────────────────────────────────────────────────
+    function initClouds() {
+      for (let i = 0; i < 5; i++) {
+        clouds.push({
+          x: Math.random() * W,
+          y: 28 + Math.random() * 65,
+          s: 0.55 + Math.random() * 0.65
+        });
+      }
+    }
+
+    function drawCloud(x, y, s) {
+      ctx.fillStyle = 'rgba(255,255,255,0.88)';
+      [[0, 0, 40, 20], [-26, 7, 26, 15], [26, 7, 26, 15]].forEach(([dx, dy, rx, ry]) => {
+        ctx.beginPath();
+        ctx.ellipse(x + dx * s, y + dy * s, rx * s, ry * s, 0, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    }
+
+    // ── Background ────────────────────────────────────────────────────
+    function drawBG() {
+      const g = ctx.createLinearGradient(0, 0, 0, GY);
+      g.addColorStop(0, '#5AAEDE'); g.addColorStop(1, '#BADDEE');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+
+      // Sun glow + sun
+      ctx.fillStyle = 'rgba(255,220,0,0.20)';
+      ctx.beginPath(); ctx.arc(W - 75, 50, 50, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FFDD00';
+      ctx.beginPath(); ctx.arc(W - 75, 50, 30, 0, Math.PI * 2); ctx.fill();
+
+      // Scrolling hills (parallax, slower than ground)
+      const sc = (state === 'running') ? (frame * 0.4) % 560 : 0;
+      ctx.fillStyle = '#90DE80';
+      for (let i = -1; i <= 2; i++) {
+        const hx = i * 560 - sc;
+        ctx.beginPath(); ctx.ellipse(hx + 170, GY + 5, 200, 75, 0, Math.PI, 0); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(hx + 420, GY + 5, 160, 60, 0, Math.PI, 0); ctx.fill();
+      }
+
+      // Ground
+      ctx.fillStyle = '#76C876'; ctx.fillRect(0, GY, W, H - GY);
+      ctx.fillStyle = '#5BB85B'; ctx.fillRect(0, GY, W, 10);
+
+      // Scrolling grass tufts
+      const gs = (state === 'running') ? (frame * speed) % 42 : 0;
+      ctx.fillStyle = '#4DA84D';
+      for (let gx = -gs; gx < W + 10; gx += 42) {
+        ctx.beginPath();
+        ctx.moveTo(gx, GY + 2); ctx.lineTo(gx + 5, GY - 8); ctx.lineTo(gx + 10, GY + 2);
+        ctx.fill();
+      }
+    }
+
+    // ── HUD ───────────────────────────────────────────────────────────
+    function drawHUD() {
+      ctx.font = 'bold 18px Comic Sans MS';
+      ctx.fillStyle = 'rgba(0,0,0,0.5)';
+      ctx.textAlign = 'left';  ctx.fillText(`Score: ${score}`,   14,      28);
+      ctx.textAlign = 'right'; ctx.fillText(`Best: ${hiScore}`,  W - 14,  28);
+    }
+
+    function drawPanel(title, line1, line2) {
+      ctx.fillStyle = 'rgba(255,255,255,0.86)';
+      ctx.beginPath(); ctx.roundRect(W / 2 - 190, H / 2 - 70, 380, 132, 20); ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#E8304A'; ctx.font = 'bold 28px Comic Sans MS';
+      ctx.fillText(title, W / 2, H / 2 - 26);
+      ctx.fillStyle = '#333';   ctx.font = '18px Comic Sans MS';
+      ctx.fillText(line1, W / 2, H / 2 + 10);
+      ctx.fillStyle = '#888';   ctx.font = '15px Comic Sans MS';
+      ctx.fillText(line2, W / 2, H / 2 + 40);
+    }
+
+    // ── Input ─────────────────────────────────────────────────────────
+    function action() {
+      if (state === 'idle' || state === 'gameover') reset();
+      else P.jump();
+    }
+
+    function reset() {
+      obstacles = []; particles = [];
+      P.x = 100; P.y = GY; P.vy = 0; P.jumps = 0;
+      score = 0; frame = 0; speed = 4; nextObs = 130;
+      state = 'running';
+    }
+
+    document.addEventListener('keydown', e => {
+      if (e.code === 'Space' || e.code === 'ArrowUp') { e.preventDefault(); action(); }
+    });
+    canvas.addEventListener('click', action);
+    canvas.addEventListener('touchstart', e => { e.preventDefault(); action(); }, { passive: false });
+
+    // ── Main loop ─────────────────────────────────────────────────────
+    function loop() {
+      ctx.clearRect(0, 0, W, H);
+      drawBG();
+
+      // Clouds
+      clouds.forEach(c => {
+        drawCloud(c.x, c.y, c.s);
+        if (state === 'running') { c.x -= 0.55; if (c.x < -130) c.x = W + 130; }
+      });
+
+      if (state === 'running') {
+        frame++;
+        score = Math.floor(frame / 6);
+        if (score > hiScore) hiScore = score;
+        speed = 4 + score * 0.005;
+
+        // Spawn obstacles
+        if (--nextObs <= 0) {
+          spawnObs();
+          const base = Math.max(62, 110 - score * 0.08);
+          nextObs = Math.floor(Math.random() * base + base * 0.8);
+        }
+
+        obstacles.forEach(o => o.x -= speed);
+        obstacles = obstacles.filter(o => o.x + o.w > -20);
+
+        // Collision detection
+        const pb = P.box();
+        for (const o of obstacles) {
+          if (hits(pb, obsBox(o))) {
+            state = 'gameover';
+            spawnSplat(P.x + 28, P.y - 45, 22, '#FF1493');
+            spawnSplat(P.x + 28, P.y - 45, 10, '#FFB7D5');
+            break;
+          }
+        }
+
+        P.update();
+
+        // Update particles
+        particles.forEach(p => {
+          p.x += p.vx; p.y += p.vy;
+          p.vy += 0.18;
+          p.a  -= 0.034;
+        });
+        particles = particles.filter(p => p.a > 0);
+      }
+
+      // Draw obstacles
+      obstacles.forEach(drawObs);
+
+      // Draw particles
+      particles.forEach(p => {
+        ctx.globalAlpha = p.a;
+        ctx.fillStyle   = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
+
+      P.draw();
+      drawHUD();
+
+      if (state === 'idle')     drawPanel('Peppa Pig Jump!', 'Press SPACE or TAP to start', 'Double jump is allowed!');
+      if (state === 'gameover') drawPanel('Game Over!', `Score: ${score}  ·  Best: ${hiScore}`, 'Press SPACE or TAP to try again');
+
+      requestAnimationFrame(loop);
+    }
+
+    initClouds();
+    loop();
+  </script>
+</body>
+</html>
